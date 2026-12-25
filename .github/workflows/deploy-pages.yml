@@ -40,8 +40,10 @@ jobs:
           asset=mp_nuketown_xmas.zip
           digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | select(.name == "mp_nuketown_xmas.zip" and .state == "uploaded") | .digest')
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$RUNNER_TEMP/$asset"
-          printf '%s  %s\n' "${digest#sha256:}" "$RUNNER_TEMP/$asset" | sha256sum --check
+          zip_sha=${digest#sha256:}
+          printf '%s  %s\n' "$zip_sha" "$RUNNER_TEMP/$asset" | sha256sum --check
           python .github/scripts/stage_nuketown.py "$RUNNER_TEMP/$asset" "$RUNNER_TEMP/site"
+          sed -i "s|/maps/nuketown.zip|/maps/nuketown.zip?v=${zip_sha:0:12}|g" "$RUNNER_TEMP/site/maps/nuketown/index.html"
 
       - uses: actions/upload-pages-artifact@v3
         with:
