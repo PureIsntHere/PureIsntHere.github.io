@@ -1,0 +1,62 @@
+name: Deploy Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Assemble site and Nuketown downloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/site" --exclude=.github
+          tag=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" | jq -r '
+            add
+            | map(select(.draft == false and .prerelease == false and (.tag_name | startswith("nuketown-xmas-"))))
+            | max_by(.published_at)
+            | .tag_name // empty
+          ')
+          if [ -z "$tag" ]; then
+            echo "No published nuketown-xmas-* release was found." >&2
+            exit 1
+          fi
+          asset=mp_nuketown_xmas.zip
+          digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | select(.name == "mp_nuketown_xmas.zip" and .state == "uploaded") | .digest')
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$RUNNER_TEMP/$asset"
+          printf '%s  %s\n' "${digest#sha256:}" "$RUNNER_TEMP/$asset" | sha256sum --check
+          python .github/scripts/stage_nuketown.py "$RUNNER_TEMP/$asset" "$RUNNER_TEMP/site"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v4
